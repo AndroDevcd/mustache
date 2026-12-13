@@ -137,8 +137,8 @@ files are carried in `tests/data/`.
 ## What is not here
 
 - The optional modules `~inheritance` (`{{<parent}}`, `{{$block}}`) and `~dynamic-names` (`{{>*name}}`) of the
-  specification. A `{{$name}}` renders as the plain name `$name`; `{{<parent}}` and `{{>*name}}` are partials of
-  those literal names, which render nothing.
+  specification. `{{$name}}` and `{{<parent}}` are looked up as variables called `$name` and `<parent`, and
+  `{{>*name}}` is a partial called `*name`: they render nothing unless the data has such names.
 - mustache.js's own treatment of a function in the data (called at lookup time, a returned function as a
   higher-order section with `(text, render)`). Lambdas here follow the specification and are `mustache.lambda`
   objects, because a Sharp closure stored as an `object` cannot be recognised and called again.
