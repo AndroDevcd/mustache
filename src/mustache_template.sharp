@@ -1,0 +1,256 @@
+mod mustache;
+
+import ( std.io, std.data )
+
+/**
+ * A template parsed once and rendered as often as wanted, with its partials and its escaper:
+ *
+ *     t := mustache.compile("{{#rows}}{{> row}}{{/rows}}");
+ *     t.partial("row", "<tr><td>{{name}}</td></tr>\n");      // partials by name; chaining returns the template
+ *     html := t.render(data);
+ *     t.escape { text -> return text; };                       // another escaper for {{name}} (here: none)
+ *
+ * `render` takes a json_value, a dictionary (`dictionary<string, object>`, or any key and value types), a list,
+ * or an object of a class: an `@json` class is asked for its `to_json_value()`, any other class gives its fields
+ * by name. Lambdas in the data are mustache_lambdas in a dictionary.
+ *
+ * How it renders is mustache.js's Writer: `{{name}}` is looked up in the context and escaped (HTML by default,
+ * numbers are written as they are), `{{{name}}}` and `{{& name}}` are not escaped, `{{#name}}` renders its body
+ * once per item of a list, once in the value's context for an object, a text or a number, once in the same
+ * context for `true`, and not at all for a false value; `{{^name}}` renders once for a false value or an empty
+ * list; `{{> name}}` renders the partial of that name in the same context, indented like its tag when the tag
+ * stands alone on its line (a partial that is not known renders nothing); `{{! }}` and `{{= =}}` write nothing.
+ * A partial is parsed with the delimiters the template was compiled with, not with ones set inside the template.
+ *
+ * Java's analogue is JMustache / Mustache.java, Go's is cbroglie/mustache, Python's is chevron (pystache).
+ *
+ * Not thread safe while partials are being added; rendering alone from several threads is fine.
+ */
+class mustache_template {
+    private source : string = "";
+    private tokens : list<mustache_token> = new list<mustache_token>();
+    private open_tag : string = "{{";
+    private close_tag : string = "}}";
+    private partials : dictionary<string, string> = new dictionary<string, string>();
+    /** the partials parsed, by name and indentation (a parse is kept for the next use) */
+    private parsed : dictionary<string, mustache_piece> = new dictionary<string, mustache_piece>();
+    private escaper : (string)(string);
+    private custom_escape : bool = false;
+    /** the template whose setup block is running (`mustache.render(text, data) { partial(...) }`) */
+    private static open : mustache_template? = null;
+
+    /** `template` parsed with the delimiters `open` and `close` ("{{" and "}}" as a rule). Throws mustache_exception. */
+    mustache_template(template: string, open: string, close: string) {
+        source = template;
+        open_tag = open;
+        close_tag = close;
+        escaper = { text -> return mustache.escape_html(text); };
+        tokens = mustache_parser.parse(template, open, close);
+    }
+
+    /** the template as it was given */
+    def text() : string {
+        return source;
+    }
+
+    /** the partial `{{> name}}` renders: `template`, parsed when first used. Returns this template. */
+    def partial(name: string, template: string) : self {
+        partials.put(name, template);
+        parsed.clear();
+        return self;
+    }
+
+    /** the partials by name, as given */
+    def partial_names() : list<string> {
+        return partials.keys();
+    }
+
+    /** a different escaper for `{{name}}` (HTML by default: mustache.escape_html). Numbers go through it too. Returns this template. */
+    def escape(fn: (string)(string)) : self {
+        escaper = fn;
+        custom_escape = true;
+        return self;
+    }
+
+    /** run `block` with this template as the one `partial(...)` and `escape { }` inside it set up. Returns this template. */
+    def setup(block: ()()) : self {
+        before : mustache_template? = open;
+        open = self;
+        try {
+            block();
+        } finally {
+            open = before;
+        }
+        return self;
+    }
+
+    /** the template whose setup block is running, or an error that names what was written */
+    static def inside(written: string) : mustache_template {
+        if(open == null) {
+            throw new illegal_state_exception("`" + written + "` only works inside `mustache.render(template, data) { ... }`");
+        }
+        return open!!;
+    }
+
+    /** the text for `data` (a json_value, a dictionary, a list, an object of a class, or null) */
+    def render(data: object?) : string {
+        out := new char_buffer(source.size() + 64);
+        context := new mustache_context(mustache_values.normalise(data), null);
+        render_tokens(tokens, context, source, out);
+        return out.build();
+    }
+
+    // ------------------------------------------------------------------ rendering
+
+    /** the tokens rendered in `context` onto `out`; `template` is the text they were parsed from (sections hand its raw text to lambdas) */
+    private def render_tokens(tokens: list<mustache_token>, context: mustache_context, template: string, out: char_buffer) {
+        for(i : _int64 = 0; i < tokens.size(); i++) {
+            t := tokens.at(i);
+            kind : _int64 = t.kind;
+            if(kind == mustache_token.kind_text) {
+                out.append(t.value);
+            } else if(kind == mustache_token.kind_name) {
+                escaped_value(t, context, out);
+            } else if(kind == mustache_token.kind_unescaped) {
+                unescaped_value(t, context, out);
+            } else if(kind == mustache_token.kind_section) {
+                render_section(t, context, template, out);
+            } else if(kind == mustache_token.kind_inverted) {
+                render_inverted(t, context, template, out);
+            } else if(kind == mustache_token.kind_partial) {
+                render_partial(t, context, out);
+            }
+        }
+    }
+
+    /** `text` parsed with the delimiters and rendered in `context` (the result of a lambda) */
+    private def render_text(text: string, open: string, close: string, context: mustache_context, out: char_buffer) {
+        pieces := mustache_parser.parse(text, open, close);
+        render_tokens(pieces, context, text, out);
+    }
+
+    /** the result of a lambda for an interpolation: rendered with the default delimiters */
+    private def lambda_text(fn: mustache_lambda, context: mustache_context) : string {
+        out := new char_buffer();
+        render_text(fn.call(""), "{{", "}}", context, out);
+        return out.build();
+    }
+
+    /** `{{#name}}`: once per item of a list, once in the value's context, once for true, not at all for a false value; a lambda gets the raw text */
+    private def render_section(t: mustache_token, context: mustache_context, template: string, out: char_buffer) {
+        value : object? = context.lookup(t.value);
+        if(value is mustache_lambda) {
+            raw := new string(template.data!!, t.end, t.close_at);
+            result : string = (value as mustache_lambda).call(raw);
+            render_text(result, t.open_tag, t.close_tag, context, out);
+            return;
+        }
+        if(mustache_values.is_falsy(value)) { return; }
+        body : list<mustache_token> = t.children!!;
+        if(mustache_values.is_list(value)) {
+            l : mustache_list = mustache_values.items(value);
+            for(i : _int64 = 0; i < l.count; i++) {
+                render_tokens(body, context.push(l.items[i]), template, out);
+            }
+        } else if(mustache_values.is_true(value)) {
+            render_tokens(body, context, template, out);
+        } else {
+            render_tokens(body, context.push(value), template, out);
+        }
+    }
+
+    /** `{{^name}}`: once for a false value or an empty list */
+    private def render_inverted(t: mustache_token, context: mustache_context, template: string, out: char_buffer) {
+        value : object? = context.lookup(t.value);
+        empty : bool = mustache_values.is_list(value) && mustache_values.items(value).count == 0;
+        if(mustache_values.is_falsy(value) || empty) {
+            render_tokens(t.children!!, context, template, out);
+        }
+    }
+
+    /** `{{> name}}`: the partial in the same context, indented like a standalone tag; nothing for a name without a partial */
+    private def render_partial(t: mustache_token, context: mustache_context, out: char_buffer) {
+        text : string? = partials.at(t.value);
+        if(text == null) { return; }
+        key : string = t.value;
+        indented : string = text!!;
+        if(t.tag_index == 0 && t.indentation.size() > 0) {
+            indented = indent_partial(text!!, t.indentation, t.line_has_non_space);
+            key = t.value + "\n" + t.indentation;
+        }
+        piece : mustache_piece? = parsed.at(key);
+        if(piece == null) {
+            piece = new mustache_piece(indented, mustache_parser.parse(indented, open_tag, close_tag));
+            parsed.put(key, piece!!);
+        }
+        render_tokens(piece!!.tokens, context, piece!!.text, out);
+    }
+
+    /** every line of `partial` that is not empty gets the spaces and tabs of `indentation` in front (not the first when the tag's line had other text) */
+    static def indent_partial(partial: string, indentation: string, line_has_non_space: bool) : string {
+        filtered := new char_buffer();
+        ind : _int8[] = indentation.data!!;
+        for(i : _int64 = 0; i < sizeof(ind); i++) {
+            if(ind[i] == ' ' || ind[i] == '\t') { filtered.append_char(ind[i]); }
+        }
+        prefix : string = filtered.build();
+        if(partial.size() == 0) { return partial; }
+        d : _int8[] = partial.data!!;
+        n : _int64 = sizeof(d);
+        out := new char_buffer(n + 32);
+        line : _int64 = 0;
+        at_line_start : bool = true;
+        for(i : _int64 = 0; i < n; i++) {
+            if(at_line_start) {
+                if(d[i] != '\n' && (line > 0 || !line_has_non_space)) { out.append(prefix); }
+                at_line_start = false;
+            }
+            out.append_char(d[i]);
+            if(d[i] == '\n') {
+                line++;
+                at_line_start = true;
+            }
+        }
+        return out.build();
+    }
+
+    /** `{{{name}}}` and `{{& name}}`: the value's text as it is */
+    private def unescaped_value(t: mustache_token, context: mustache_context, out: char_buffer) {
+        value : object? = context.lookup(t.value);
+        if(value is mustache_lambda) {
+            out.append(lambda_text(value as mustache_lambda, context));
+            return;
+        }
+        if(mustache_values.is_nothing(value)) { return; }
+        out.append(mustache_values.text_of(value));
+    }
+
+    /** `{{name}}`: the value's text through the escaper (a number as it is, unless the escaper was replaced) */
+    private def escaped_value(t: mustache_token, context: mustache_context, out: char_buffer) {
+        value : object? = context.lookup(t.value);
+        if(value is mustache_lambda) {
+            out.append(escaper(lambda_text(value as mustache_lambda, context)));
+            return;
+        }
+        if(mustache_values.is_nothing(value)) { return; }
+        if(!custom_escape && mustache_values.is_number(value)) {
+            out.append(mustache_values.text_of(value));
+            return;
+        }
+        out.append(escaper(mustache_values.text_of(value)));
+    }
+}
+
+/** a partial as parsed: its text (indented as it was used) and its tokens */
+class mustache_piece {
+    /** the text the tokens were parsed from */
+    text : string;
+    /** its tokens */
+    tokens : list<mustache_token>;
+
+    /** a parsed partial */
+    mustache_piece(text: string, tokens: list<mustache_token>) {
+        self->text = text;
+        self->tokens = tokens;
+    }
+}

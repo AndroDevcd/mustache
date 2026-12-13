@@ -1,0 +1,106 @@
+mod mustache;
+
+import ( std.io, std.data )
+
+/**
+ * Mustache templates: logic-less text, a port of mustache.js.
+ *
+ *     text := mustache.render("Hello {{name}}!", data);                 // data: a json_value, a dictionary, a class
+ *
+ *     t := mustache.compile(template);                                  // parsed once
+ *     html := t.partial("row", row_template).render(data);              // partials by name, chaining returns the template
+ *     t.escape { text -> return text; };                                // a different escaper, when wanted
+ *
+ *     page := mustache.render(template, data) {                         // the same, set up in a block
+ *         partial("row", row_template);
+ *         partial("foot", foot_template);
+ *     };
+ *
+ * The tags: `{{name}}` (HTML escaped), `{{{name}}}` and `{{& name}}` (as it is), `{{#items}}...{{/items}}` (a
+ * section: once per item of a list, once for a true or non-empty value, in that value's context), `{{^items}}`
+ * (inverted: for a false or missing value or an empty list), `{{! comment }}`, `{{> name}}` (a partial),
+ * `{{=<% %>=}}` (other delimiters from here on), dotted names (`{{person.name}}`), `{{.}}` (the item itself).
+ * A line with only a section, comment, partial or set-delimiter tag on it leaves no blank line behind.
+ *
+ * The data: a json_value (std.data), a `dictionary<string, object>` (or any dictionary; numbers in it are `new
+ * int(3)`, `new double(1.5)`, `new boolean(true)`), a list, or an object of a class (an `@json` class is asked
+ * for its `to_json_value()`; any other class gives its fields by name). A lambda is `mustache.lambda { ... }` in a
+ * dictionary, see mustache_lambda. A name that is not in the data renders nothing; nothing is ever an error at
+ * render time. A template that is not valid Mustache throws mustache_exception when it is compiled.
+ *
+ * Java's analogue is JMustache / Mustache.java, Go's is cbroglie/mustache, Python's is chevron (pystache); all
+ * of them, like this one, pass the Mustache specification.
+ *
+ * Everything is static.
+ */
+class mustache {
+    /** `template` rendered with `data`. Throws mustache_exception for a template that is not valid. */
+    static def render(template: string, data: object?) : string {
+        return new mustache_template(template, "{{", "}}").render(data);
+    }
+
+    /** `template` rendered with `data`, after `setup` ran with `partial(...)` and `escape { }` for this template */
+    static def render(template: string, data: object?, setup: ()()) : string {
+        return new mustache_template(template, "{{", "}}").setup(setup).render(data);
+    }
+
+    /** `template` parsed, to render again and again (see mustache_template). Throws mustache_exception. */
+    static def compile(template: string) : mustache_template {
+        return new mustache_template(template, "{{", "}}");
+    }
+
+    /** `template` parsed with other delimiters from the start, `compile("Hello <% name %>", "<%", "%>")` */
+    static def compile(template: string, open: string, close: string) : mustache_template {
+        return new mustache_template(template, open, close);
+    }
+
+    /** a lambda for `{{name}}`: `fn` gives the text that is rendered in place of the tag */
+    static def lambda(fn: ()(string)) : mustache_lambda {
+        return new mustache_lambda({ text -> return fn(); });
+    }
+
+    /** a lambda for `{{#name}}...{{/name}}`: `fn` gets the raw text of the section and gives what is rendered in its place */
+    static def lambda(fn: (string)(string)) : mustache_lambda {
+        return new mustache_lambda(fn);
+    }
+
+    /**
+     * The escaping `{{name}}` does unless the template has another escaper: `& < > " ' / ` =` become
+     * `&amp; &lt; &gt; &quot; &#39; &#x2F; &#x60; &#x3D;` (the eight of mustache.js).
+     */
+    static def escape_html(text: string) : string {
+        if(text.size() == 0) { return text; }
+        d : _int8[] = text.data!!;
+        n : _int64 = sizeof(d);
+        needs : bool = false;
+        for(i : _int64 = 0; i < n && !needs; i++) {
+            c : _int64 = d[i];
+            needs = c == '&' || c == '<' || c == '>' || c == '"' || c == 39 || c == '/' || c == 96 || c == '=';
+        }
+        if(!needs) { return text; }
+        out := new char_buffer(n + 16);
+        for(i : _int64 = 0; i < n; i++) {
+            c : _int64 = d[i];
+            if(c == '&') { out.append("&amp;"); }
+            else if(c == '<') { out.append("&lt;"); }
+            else if(c == '>') { out.append("&gt;"); }
+            else if(c == '"') { out.append("&quot;"); }
+            else if(c == 39) { out.append("&#39;"); }
+            else if(c == '/') { out.append("&#x2F;"); }
+            else if(c == 96) { out.append("&#x60;"); }
+            else if(c == '=') { out.append("&#x3D;"); }
+            else { out.append_char(c); }
+        }
+        return out.build();
+    }
+}
+
+/** inside `mustache.render(template, data) { ... }`: the partial `{{> name}}` renders */
+def partial(name: string, template: string) {
+    mustache_template.inside("partial").partial(name, template);
+}
+
+/** inside `mustache.render(template, data) { ... }`: the escaper for `{{name}}` */
+def escape(fn: (string)(string)) {
+    mustache_template.inside("escape").escape(fn);
+}

@@ -1,0 +1,130 @@
+mod mustache_tests_spec;
+
+import ( std.testing, std.io, std.data, mustache )
+
+/**
+ * The Mustache specification (github.com/mustache/spec, the files `specs/<module>.json` carried in data/): one test per
+ * file, which runs every case of the file and names the ones that fail. The required modules are comments,
+ * delimiters, interpolation, inverted, partials and sections; the optional `~lambdas` module runs with Sharp
+ * lambdas standing in for the JavaScript code of the file, by the case's name.
+ */
+
+@embed("data/comments.json")
+class spec_comments { }
+
+@embed("data/delimiters.json")
+class spec_delimiters { }
+
+@embed("data/interpolation.json")
+class spec_interpolation { }
+
+@embed("data/inverted.json")
+class spec_inverted { }
+
+@embed("data/partials.json")
+class spec_partials { }
+
+@embed("data/sections.json")
+class spec_sections { }
+
+@embed("data/~lambdas.json")
+class spec_lambdas { }
+
+/** counts the calls of a lambda, for "Interpolation - Multiple Calls" */
+class call_counter {
+    calls : _int64 = 0;
+}
+
+/** a text as a JSON literal, so that whitespace and line ends can be seen in a failure */
+def shown(text: string) : string {
+    return json_value.of_string(text).to_string() ?: text;
+}
+
+/** the message of whatever `template` throws when compiled and rendered, or "" */
+def rendered(template: string, data: object?, partials: json_value?) : string {
+    try {
+        t := mustache.compile(template);
+        if(partials != null) {
+            names := partials!!.keys();
+            for(i : _int64 = 0; i < names.size(); i++) {
+                t.partial(names.at(i), partials!!.member(names.at(i)).as_string());
+            }
+        }
+        return t.render(data);
+    } catch(e: exception) {
+        return "(threw " + e.get_message() + ")";
+    }
+}
+
+/**
+ * Runs every case of one spec file; the failures, one per line ("" when all pass). `lambdas` gives the Sharp
+ * lambda of a case by the case's name, for the data member `lambda` that the file writes as code.
+ */
+def run_spec(file: string, lambdas: dictionary<string, mustache_lambda>?) : string {
+    doc := json.parse(file);
+    cases := doc.member("tests");
+    failures := new char_buffer();
+    for(i : _int64 = 0; i < cases.size(); i++) {
+        c := cases.at(i);
+        name := c.member("name").as_string();
+        template := c.member("template").as_string();
+        expected := c.member("expected").as_string();
+        data : object? = c.member("data");
+        if(lambdas != null && c.member("data").is_object() && c.member("data").has("lambda")) {
+            view := new dictionary<string, object>();
+            keys := c.member("data").keys();
+            for(k : _int64 = 0; k < keys.size(); k++) {
+                key := keys.at(k);
+                if(key == "lambda") {
+                    view[key] = lambdas!![name];
+                } else {
+                    view[key] = c.member("data").member(key);
+                }
+            }
+            data = view;
+        }
+        got := rendered(template, data, c.find("partials"));
+        if(got != expected) {
+            failures.append(name + ": expected " + shown(expected) + ", got " + shown(got) + "\n");
+        }
+    }
+    note("cases", cases.size());
+    return failures.build();
+}
+
+tests "mustache.spec" {
+    test "comments" {
+        expect(run_spec(spec_comments.text(), null)).should_be("");
+    }
+    test "delimiters" {
+        expect(run_spec(spec_delimiters.text(), null)).should_be("");
+    }
+    test "interpolation" {
+        expect(run_spec(spec_interpolation.text(), null)).should_be("");
+    }
+    test "inverted" {
+        expect(run_spec(spec_inverted.text(), null)).should_be("");
+    }
+    test "partials" {
+        expect(run_spec(spec_partials.text(), null)).should_be("");
+    }
+    test "sections" {
+        expect(run_spec(spec_sections.text(), null)).should_be("");
+    }
+    test "lambdas" {
+        counter := new call_counter();
+        lambdas := new dictionary<string, mustache_lambda>();
+        lambdas["Interpolation"] = mustache.lambda { -> return "world"; };
+        lambdas["Interpolation - Expansion"] = mustache.lambda { -> return "{{planet}}"; };
+        lambdas["Interpolation - Alternate Delimiters"] = mustache.lambda { -> return "|planet| => {{planet}}"; };
+        lambdas["Interpolation - Multiple Calls"] = mustache.lambda { -> counter.calls++; return "" + counter.calls; };
+        lambdas["Escaping"] = mustache.lambda { -> return ">"; };
+        lambdas["Section"] = mustache.lambda { text -> return text == "{{x}}" ? "yes" : "no"; };
+        lambdas["Section - Expansion"] = mustache.lambda { text -> return text + "{{planet}}" + text; };
+        lambdas["Section - Alternate Delimiters"] = mustache.lambda { text -> return text + "{{planet}} => |planet|" + text; };
+        lambdas["Section - Multiple Calls"] = mustache.lambda { text -> return "__" + text + "__"; };
+        lambdas["Inverted Section"] = mustache.lambda { text -> return ""; };
+        expect(run_spec(spec_lambdas.text(), lambdas)).should_be("");
+    }
+}
+

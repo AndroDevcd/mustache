@@ -1,0 +1,377 @@
+mod mustache;
+
+import ( std.io, std.data, std.reflect )
+
+/**
+ * What a value in the data means to a template. The data can be a json_value, a dictionary, a list, a string, a
+ * number or boolean object, a mustache_lambda, or an object of any class (an `@json` class is asked for its
+ * `to_json_value()`; any other class gives its fields by name through std.reflect). Before a template looks at a
+ * value it is brought into one of six shapes by `normalise`: null, a string, a json_value, a mustache_object (a
+ * dictionary, read once), a mustache_list (a Sharp list or array) or a mustache_lambda.
+ *
+ * The rules are mustache.js's: a value is false when it is null, false, 0, NaN or an empty text (an empty list
+ * renders a section zero times and an inverted section once); a name is looked up in an object by its member and
+ * in a list by a number (`{{items.0}}`); `{{name}}` writes a number without trailing zeros (`1.21`, `85`), a
+ * boolean as `true` / `false`, a list as its items separated by commas (JavaScript's Array.toString) and an
+ * object as its JSON (mustache.js writes `[object Object]`, which no one wants).
+ *
+ * Everything is static.
+ */
+class mustache_values {
+    /** std.reflect's kind of a `_int8` (bytes: text that is handed over as an object) */
+    private static const kind_int8 : _int64 = 0;
+    /** std.reflect's last number kind: above it a value is an object or a class */
+    private static const kind_number_last : _int64 = 9;
+
+    /** `value` in one of the six shapes a template works with (see the class) */
+    static def normalise(value: object?) : object? {
+        if(value == null) { return null; }
+        if(value is string || value is json_value || value is mustache_object || value is mustache_list || value is mustache_lambda) {
+            return value;
+        }
+        said : type_info = reflect.type_of(value);
+        if(said.is_array) {
+            if(said.kind == kind_int8) {
+                characters : _int8[] = value as _int8[];
+                return new string(characters, 0, sizeof(characters));
+            }
+            if(said.kind > kind_number_last) {
+                items : object[] = value as object[];
+                return new mustache_list(items, sizeof(items));
+            }
+            return json.value_of(value);
+        }
+        shape : class_info? = said.class_of();
+        if(shape == null) { return json.value_of(value); }
+        opened : class_info = shape!!.open();
+        name : string = opened.full_name;
+        if(io_strings.starts_with(name, "std#list<")) { return list_of(value!!, opened); }
+        if(io_strings.starts_with(name, "std#dictionary<")) { return object_of(value!!, opened); }
+        to_json : function_info? = opened.function("to_json_value", 0);
+        if(to_json != null) {
+            made : object? = to_json!!.call(value);
+            if(made is json_value) { return made; }
+        }
+        return json.value_of(value);
+    }
+
+    /** a Sharp list as a mustache_list (a list of plain numbers goes through json) */
+    private static def list_of(source: object, shape: class_info) : object {
+        storage : field_info? = shape.field("data");
+        count : field_info? = shape.field("n_elements");
+        if(storage == null || count == null) { return new mustache_list(new object[0], 0); }
+        items : object? = storage!!.read(source);
+        if(items == null) { return new mustache_list(new object[0], 0); }
+        if(reflect.type_of(items).kind <= kind_number_last) { return json.value_of(source); }
+        return new mustache_list(items as object[], count!!.number(source));
+    }
+
+    /** a Sharp dictionary as a mustache_object: its entries in the order they were added */
+    private static def object_of(source: object, shape: class_info) : mustache_object {
+        made := new mustache_object();
+        oldest : field_info? = shape.field("oldest");
+        if(oldest == null) { return made; }
+        entry : object? = oldest!!.read(source);
+        if(entry == null) { return made; }
+        entry_shape : class_info = reflect.of(entry)!!.open();
+        key_field : field_info = entry_shape.field_or_fail("key");
+        value_field : field_info = entry_shape.field_or_fail("value");
+        after_field : field_info = entry_shape.field_or_fail("after");
+        while(entry != null) {
+            name : string = "";
+            if(key_field.type.is_number) {
+                name = "" + key_field.number(entry);
+            } else {
+                key : object? = key_field.read(entry);
+                if(key is string) { name = key as string; }
+                else if(key != null) { name = text_of(normalise(key)); }
+            }
+            if(value_field.type.is_number) {
+                if(value_field.type.kind == 4) {
+                    made.add(name, json_value.of_bool(value_field.number(entry) != 0));
+                } else {
+                    made.add(name, json_value.of_number(value_field.number(entry)));
+                }
+            } else {
+                made.add(name, value_field.read(entry));
+            }
+            entry = after_field.read(entry);
+        }
+        return made;
+    }
+
+    /** null, or a JSON null */
+    static def is_nothing(value: object?) : bool {
+        if(value == null) { return true; }
+        if(value is json_value) { return (value as json_value).is_null(); }
+        return false;
+    }
+
+    /** false in a section: null, false, 0, NaN, "" (JavaScript's falsy values) */
+    static def is_falsy(value: object?) : bool {
+        if(value == null) { return true; }
+        if(value is string) { return (value as string).size() == 0; }
+        if(value is json_value) {
+            j : json_value = value as json_value;
+            if(j.is_null()) { return true; }
+            if(j.is_bool()) { return !j.as_bool(); }
+            if(j.is_number()) {
+                x : decimal = j.as_number();
+                return x == 0 || x != x;
+            }
+            if(j.is_string()) { return j.as_string().size() == 0; }
+        }
+        return false;
+    }
+
+    /** a JSON array or a Sharp list */
+    static def is_list(value: object?) : bool {
+        if(value is mustache_list) { return true; }
+        if(value is json_value) { return (value as json_value).is_array(); }
+        return false;
+    }
+
+    /** the items of a list value (is_list), as a mustache_list */
+    static def items(value: object?) : mustache_list {
+        if(value is mustache_list) { return value as mustache_list; }
+        j : json_value = value as json_value;
+        made := new object[j.size()];
+        for(i : _int64 = 0; i < j.size(); i++) {
+            made[i] = j.at(i);
+        }
+        return new mustache_list(made, j.size());
+    }
+
+    /** true when `value` is a boolean true: a section over it renders once without a new context */
+    static def is_true(value: object?) : bool {
+        if(value is json_value) {
+            j : json_value = value as json_value;
+            return j.is_bool() && j.as_bool();
+        }
+        return false;
+    }
+
+    /** true when `value` is a number: `{{name}}` writes it without the escaper */
+    static def is_number(value: object?) : bool {
+        if(value is json_value) { return (value as json_value).is_number(); }
+        return false;
+    }
+
+    /** the index a name like "12" stands for, or -1 */
+    private static def index_of_name(name: string) : _int64 {
+        d : _int8[]? = name.data;
+        n : _int64 = sizeof(d);
+        if(n == 0) { return 0 - 1; }
+        index : _int64 = 0;
+        for(i : _int64 = 0; i < n; i++) {
+            c : _int64 = d!![i];
+            if(c < '0' || c > '9') { return 0 - 1; }
+            index = index * 10 + (c - '0');
+        }
+        return index;
+    }
+
+    /** whether `value` has a member `name` (an object: its member; a list: an index that is inside it) */
+    static def has_member(value: object?, name: string) : bool {
+        if(value == null) { return false; }
+        if(value is json_value) {
+            j : json_value = value as json_value;
+            if(j.is_object()) { return j.has(name); }
+            if(j.is_array()) {
+                index : _int64 = index_of_name(name);
+                return index >= 0 && index < j.size();
+            }
+            return false;
+        }
+        if(value is mustache_object) { return (value as mustache_object).has(name); }
+        if(value is mustache_list) {
+            index : _int64 = index_of_name(name);
+            return index >= 0 && index < (value as mustache_list).count;
+        }
+        return false;
+    }
+
+    /** the member `name` of `value`, normalised; null when there is none (has_member says which) */
+    static def member(value: object?, name: string) : object? {
+        if(value == null) { return null; }
+        if(value is json_value) {
+            j : json_value = value as json_value;
+            if(j.is_object()) { return j.find(name); }
+            if(j.is_array()) {
+                index : _int64 = index_of_name(name);
+                if(index >= 0 && index < j.size()) { return j.at(index); }
+            }
+            return null;
+        }
+        if(value is mustache_object) { return normalise((value as mustache_object).member(name)); }
+        if(value is mustache_list) {
+            index : _int64 = index_of_name(name);
+            l : mustache_list = value as mustache_list;
+            if(index >= 0 && index < l.count) { return normalise(l.items[index]); }
+        }
+        return null;
+    }
+
+    /** what `{{name}}` writes for `value` (before escaping) */
+    static def text_of(value: object?) : string {
+        if(value == null) { return ""; }
+        if(value is string) { return value as string; }
+        if(value is json_value) {
+            j : json_value = value as json_value;
+            if(j.is_null()) { return ""; }
+            if(j.is_bool()) { return j.as_bool() ? "true" : "false"; }
+            if(j.is_number()) { return "" + j.as_number(); }
+            if(j.is_string()) { return j.as_string(); }
+            if(j.is_array()) { return joined(items(value)); }
+            return j.to_string() ?: "";
+        }
+        if(value is mustache_list) { return joined(value as mustache_list); }
+        if(value is mustache_object) { return to_json(value).to_string() ?: ""; }
+        return "";
+    }
+
+    /** the items' texts with commas between (JavaScript's Array.toString) */
+    private static def joined(l: mustache_list) : string {
+        out := new char_buffer();
+        for(i : _int64 = 0; i < l.count; i++) {
+            if(i > 0) { out.append_char(','); }
+            out.append(text_of(normalise(l.items[i])));
+        }
+        return out.build();
+    }
+
+    /** `value` as a json_value (a lambda becomes null) */
+    static def to_json(value: object?) : json_value {
+        v : object? = normalise(value);
+        if(v == null || v is mustache_lambda) { return json_value.of_null(); }
+        if(v is string) { return json_value.of_string(v as string); }
+        if(v is json_value) { return v as json_value; }
+        if(v is mustache_list) {
+            l : mustache_list = v as mustache_list;
+            made := json_value.new_array();
+            for(i : _int64 = 0; i < l.count; i++) { made.add(to_json(l.items[i])); }
+            return made;
+        }
+        o : mustache_object = v as mustache_object;
+        made := json_value.new_object();
+        for(i : _int64 = 0; i < o.names.size(); i++) { made.put(o.names.at(i), to_json(o.values[i])); }
+        return made;
+    }
+}
+
+/** a Sharp dictionary as a template sees it: names in the order they were added, with their raw values */
+class mustache_object {
+    /** the member names */
+    names : list<string> = new list<string>();
+    /** the values, one per name (not yet normalised) */
+    values : object[] = new object[8];
+
+    /** an object without members */
+    mustache_object() {
+    }
+
+    /** add a member (a second one of the same name replaces the first) */
+    def add(name: string, value: object?) {
+        for(i : _int64 = 0; i < names.size(); i++) {
+            if(names.at(i) == name) {
+                values[i] = value;
+                return;
+            }
+        }
+        if(names.size() >= sizeof(values)) {
+            grown := new object[sizeof(values) * 2];
+            for(i : _int64 = 0; i < names.size(); i++) { grown[i] = values[i]; }
+            values = grown;
+        }
+        values[names.size()] = value;
+        names.add(name);
+    }
+
+    /** whether the object has the member */
+    def has(name: string) : bool {
+        for(i : _int64 = 0; i < names.size(); i++) {
+            if(names.at(i) == name) { return true; }
+        }
+        return false;
+    }
+
+    /** the raw value of the member, or null */
+    def member(name: string) : object? {
+        for(i : _int64 = 0; i < names.size(); i++) {
+            if(names.at(i) == name) { return values[i]; }
+        }
+        return null;
+    }
+}
+
+/** a Sharp list or array as a template sees it: `count` items (raw) in `items` */
+class mustache_list {
+    /** the items (not yet normalised); only the first `count` are in use */
+    items : object[];
+    /** how many items */
+    count : _int64 = 0;
+
+    /** the first `count` of `items` */
+    mustache_list(items: object[], count: _int64) {
+        self->items = items;
+        self->count = count;
+    }
+}
+
+/**
+ * The view a template renders against and the views around it: a section pushes its value as a new context,
+ * and a name that the innermost view does not have is looked up in the ones outside it (mustache.js's Context).
+ *
+ * `.` is the view itself; `a.b.c` finds `a` the way any name is found and then descends through members, so that
+ * `a` decides the context even when `b.c` is missing in it (the specification's rule; mustache.js goes on
+ * outwards there); a name that is found with a null value is found (the search does not go on outwards).
+ */
+class mustache_context {
+    /** the value this context renders against (normalised) */
+    view : object?;
+    /** the context around this one, null for the outermost */
+    parent : mustache_context?;
+
+    /** a context over `view` (already normalised) inside `parent` */
+    mustache_context(view: object?, parent: mustache_context?) {
+        self->view = view;
+        self->parent = parent;
+    }
+
+    /** a context inside this one, over `view` */
+    def push(view: object?) : mustache_context {
+        return new mustache_context(mustache_values.normalise(view), self);
+    }
+
+    /** the value `name` stands for here or in the contexts around, normalised; null when there is none */
+    def lookup(name: string) : object? {
+        if(name == ".") { return view; }
+        dotted : bool = io_strings.index_of(name, '.') > 0;
+        parts : list<string>? = null;
+        if(dotted) { parts = io_strings.split(name, '.'); }
+        context : mustache_context? = self;
+        value : object? = null;
+        while(context != null) {
+            here : object? = context!!.view;
+            hit : bool = false;
+            if(dotted) {
+                // the first name decides the context (the specification's "Dotted Names - Context Precedence");
+                // the rest is resolved against it, and a broken chain is nothing
+                hit = mustache_values.has_member(here, parts!!.at(0));
+                if(hit) {
+                    inter : object? = mustache_values.member(here, parts!!.at(0));
+                    for(i : _int64 = 1; i < parts!!.size() && !mustache_values.is_nothing(inter); i++) {
+                        inter = mustache_values.member(inter, parts!!.at(i));
+                    }
+                    value = inter;
+                }
+            } else {
+                hit = mustache_values.has_member(here, name);
+                if(hit) { value = mustache_values.member(here, name); }
+            }
+            if(hit) { break; }
+            context = context!!.parent;
+        }
+        return value;
+    }
+}

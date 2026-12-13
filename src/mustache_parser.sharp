@@ -1,0 +1,340 @@
+mod mustache;
+
+import ( std.io )
+
+/**
+ * Turns a template into a tree of mustache_tokens, the way mustache.js's parseTemplate does, byte for byte:
+ *
+ *     tokens := mustache_parser.parse("Hello {{name}}", "{{", "}}");
+ *
+ * What it knows: `{{name}}`, `{{{name}}}`, `{{& name}}`, `{{#name}}`, `{{^name}}`, `{{/name}}`, `{{> name}}`,
+ * `{{! comment }}`, `{{=<% %>=}}`; whitespace inside a tag is ignored (`{{ name }}`). A line that holds only
+ * whitespace and tags that are not interpolations (sections, comments, partials, set delimiters) is a
+ * "standalone" line: its whitespace and its line end are removed. The indentation of a standalone partial is
+ * kept on the partial token, for the renderer to put in front of every line of the partial.
+ *
+ * Text between tags becomes one token per byte while parsing (so that whitespace can be removed byte by byte)
+ * and is squashed into runs afterwards.
+ *
+ * Throws mustache_exception for a tag that is never closed, a section that is closed under another name or
+ * never closed, a closing tag without a section, and a set-delimiter tag without two delimiters.
+ *
+ * Everything is static; a parser object lives for one parse.
+ */
+class mustache_parser {
+    private d : _int8[] = new _int8[0];
+    private n : _int64 = 0;
+    private pos : _int64 = 0;
+    private open : _int8[] = new _int8[0];
+    private close : _int8[] = new _int8[0];
+    private open_text : string = "{{";
+    private close_text : string = "}}";
+    private tokens : list<mustache_token> = new list<mustache_token>();
+    /** indices in `tokens` of the whitespace tokens of the current line */
+    private spaces : list<_int64> = new list<_int64>();
+    private has_tag : bool = false;
+    private non_space : bool = false;
+
+    private static const type_name : _int64 = 'n';
+
+    private mustache_parser(template: string, open: string, close: string) {
+        d = template.data!!;
+        n = sizeof(d);
+        set_tags(open, close);
+    }
+
+    /** the token tree of `template`, read with the delimiters `open` and `close` */
+    static def parse(template: string, open: string, close: string) : list<mustache_token> {
+        if(template.size() == 0) {
+            return new list<mustache_token>();
+        }
+        return new mustache_parser(template, open, close).run();
+    }
+
+    /** JavaScript's \s, for the ASCII range: space, tab, line feed, vertical tab, form feed, carriage return */
+    static def white(c: _int64) : bool {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 11 || c == 12;
+    }
+
+    private def set_tags(open: string, close: string) {
+        if(open.size() == 0 || close.size() == 0) {
+            throw new mustache_exception("mustache: invalid tags: a delimiter cannot be empty");
+        }
+        self->open = open.data!!;
+        self->close = close.data!!;
+        open_text = open;
+        close_text = close;
+    }
+
+    /** `{{=<% %>=}}`: the two words of `value` become the delimiters */
+    private def set_tags_from(value: string) {
+        parts := new list<string>();
+        v : _int8[] = value.data!!;
+        m : _int64 = sizeof(v);
+        i : _int64 = 0;
+        while(i < m) {
+            while(i < m && white(v[i])) { i++; }
+            start : _int64 = i;
+            while(i < m && !white(v[i])) { i++; }
+            if(i > start) { parts.add(new string(v, start, i)); }
+        }
+        if(parts.size() < 2) {
+            throw new mustache_exception("mustache: invalid tags: " + value, pos);
+        }
+        set_tags(parts.at(0), parts.at(1));
+    }
+
+    // ------------------------------------------------------------------ the scanner
+
+    /** whether `needle` stands at `at` */
+    private def matches(needle: _int8[], at: _int64) : bool {
+        m : _int64 = sizeof(needle);
+        if(at + m > n) { return false; }
+        for(i : _int64 = 0; i < m; i++) {
+            if(d[at + i] != needle[i]) { return false; }
+        }
+        return true;
+    }
+
+    /** index of the first `needle` at or after `from`, or -1 */
+    private def find(needle: _int8[], from: _int64) : _int64 {
+        last : _int64 = n - sizeof(needle);
+        first : _int64 = needle[0];
+        for(i : _int64 = from; i <= last; i++) {
+            if(d[i] == first && matches(needle, i)) { return i; }
+        }
+        return 0 - 1;
+    }
+
+    /** `needle` followed by any whitespace, at the position; false (and nothing moves) when it is not there */
+    private def scan_tag(needle: _int8[]) : bool {
+        if(!matches(needle, pos)) { return false; }
+        pos += sizeof(needle);
+        scan_white();
+        return true;
+    }
+
+    /** past any whitespace */
+    private def scan_white() {
+        while(pos < n && white(d[pos])) { pos++; }
+    }
+
+    /** any whitespace followed by `needle`, at the position; false (and nothing moves) when it is not there */
+    private def scan_white_then(needle: _int8[]) : bool {
+        p : _int64 = pos;
+        while(p < n && white(d[p])) { p++; }
+        if(!matches(needle, p)) { return false; }
+        pos = p + sizeof(needle);
+        return true;
+    }
+
+    /**
+     * The text up to the first place where whitespace followed by `needle` begins (the whole rest when
+     * there is none); the position moves to that place.
+     */
+    private def scan_until_white_then(needle: _int8[]) : string {
+        q : _int64 = find(needle, pos);
+        if(q < 0) {
+            value := new string(d, pos, n);
+            pos = n;
+            return value;
+        }
+        p : _int64 = q;
+        while(p > pos && white(d[p - 1])) { p--; }
+        value := new string(d, pos, p);
+        pos = p;
+        return value;
+    }
+
+    /** the bytes of a text */
+    private static def bytes(text: string) : _int8[] {
+        return text.data!!;
+    }
+
+    // ------------------------------------------------------------------ the parse
+
+    /** standalone lines lose their whitespace: a line with a tag and no other text */
+    private def strip_space() {
+        if(has_tag && !non_space) {
+            for(i : _int64 = 0; i < spaces.size(); i++) {
+                tokens.at(spaces.at(i)).deleted = true;
+            }
+        }
+        spaces.clear();
+        has_tag = false;
+        non_space = false;
+    }
+
+    /** the token kind of a tag's type character (`#`, `^`, `/`, `>`, `&`, `!`, `=`, or `n` for a plain name) */
+    private static def kind_of(type: _int64) : _int64 {
+        if(type == type_name) { return mustache_token.kind_name; }
+        if(type == '&') { return mustache_token.kind_unescaped; }
+        if(type == '#') { return mustache_token.kind_section; }
+        if(type == '^') { return mustache_token.kind_inverted; }
+        if(type == '>') { return mustache_token.kind_partial; }
+        if(type == '!') { return mustache_token.kind_comment; }
+        if(type == '=') { return mustache_token.kind_delimiters; }
+        return mustache_token.kind_close;
+    }
+
+    /** the whole parse: tokens, standalone lines stripped, squashed and nested */
+    private def run() : list<mustache_token> {
+        sections := new list<mustache_token>();
+        indentation := new char_buffer();
+        tag_index : _int64 = 0;
+        line_has_non_space : bool = false;
+        equals := bytes("=");
+        curly := bytes("}");
+
+        while(pos < n) {
+            start : _int64 = pos;
+
+            // the text before the next tag, one token per byte
+            text_end : _int64 = find(open, pos);
+            if(text_end < 0) { text_end = n; }
+            for(i : _int64 = pos; i < text_end; i++) {
+                c : _int64 = d[i];
+                if(white(c)) {
+                    spaces.add(tokens.size());
+                    indentation.append_char(c);
+                } else {
+                    non_space = true;
+                    line_has_non_space = true;
+                    indentation.append_char(' ');
+                }
+                tokens.add(new mustache_token(mustache_token.kind_text, "", i, i + 1));
+                if(c == '\n') {
+                    strip_space();
+                    indentation.clear();
+                    tag_index = 0;
+                    line_has_non_space = false;
+                }
+            }
+            pos = text_end;
+            start = pos;
+
+            if(!scan_tag(open)) { break; }
+            has_tag = true;
+
+            // the tag's type
+            type : _int64 = type_name;
+            if(pos < n) {
+                c : _int64 = d[pos];
+                if(c == '#' || c == '^' || c == '/' || c == '>' || c == '{' || c == '&' || c == '=' || c == '!') {
+                    type = c;
+                    pos++;
+                }
+            }
+            scan_white();
+
+            // the tag's value
+            value : string = "";
+            if(type == '=') {
+                value = scan_until_white_then(equals);
+                scan_white_then(equals);
+                scan_until_white_then(close);
+            } else if(type == '{') {
+                value = scan_until_white_then(bytes("}" + close_text));
+                scan_white_then(curly);
+                scan_until_white_then(close);
+                type = '&';
+            } else {
+                value = scan_until_white_then(close);
+            }
+
+            if(!scan_white_then(close)) {
+                throw new mustache_exception("mustache: unclosed tag at " + pos, pos);
+            }
+
+            token := new mustache_token(kind_of(type), value, start, pos);
+            if(type == '>') {
+                token.indentation = indentation.build();
+                token.tag_index = tag_index;
+                token.line_has_non_space = line_has_non_space;
+            } else if(type == '#' || type == '^') {
+                token.open_tag = open_text;
+                token.close_tag = close_text;
+            }
+            tag_index++;
+            tokens.add(token);
+
+            if(type == '#' || type == '^') {
+                sections.add(token);
+            } else if(type == '/') {
+                if(sections.is_empty()) {
+                    throw new mustache_exception("mustache: unopened section \"" + value + "\" at " + start, start);
+                }
+                opened := sections.pop_last();
+                if(opened.value != value) {
+                    throw new mustache_exception("mustache: unclosed section \"" + opened.value + "\" at " + start, start);
+                }
+            } else if(type == type_name || type == '&') {
+                non_space = true;
+            } else if(type == '=') {
+                set_tags_from(value);
+            }
+        }
+        strip_space();
+
+        if(!sections.is_empty()) {
+            opened := sections.last();
+            throw new mustache_exception("mustache: unclosed section \"" + opened.value + "\" at " + pos, pos);
+        }
+        return nest(squash());
+    }
+
+    /** the tokens that are not deleted, with runs of text as one token */
+    private def squash() : list<mustache_token> {
+        result := new list<mustache_token>();
+        buf := new char_buffer();
+        text_start : _int64 = 0;
+        text_end : _int64 = 0;
+        for(i : _int64 = 0; i < tokens.size(); i++) {
+            t := tokens.at(i);
+            if(t.deleted) { continue; }
+            if(t.kind == mustache_token.kind_text) {
+                if(buf.is_empty()) { text_start = t.start; }
+                buf.append_range(d, t.start, t.end);
+                text_end = t.end;
+            } else {
+                if(!buf.is_empty()) {
+                    result.add(new mustache_token(mustache_token.kind_text, buf.build(), text_start, text_end));
+                    buf.clear();
+                }
+                result.add(t);
+            }
+        }
+        if(!buf.is_empty()) {
+            result.add(new mustache_token(mustache_token.kind_text, buf.build(), text_start, text_end));
+        }
+        return result;
+    }
+
+    /** sections take the tokens up to their closing tag as children; the closing tags disappear */
+    private static def nest(flat: list<mustache_token>) : list<mustache_token> {
+        nested := new list<mustache_token>();
+        collector := nested;
+        sections := new list<mustache_token>();
+        for(i : _int64 = 0; i < flat.size(); i++) {
+            t := flat.at(i);
+            if(t.kind == mustache_token.kind_section || t.kind == mustache_token.kind_inverted) {
+                collector.add(t);
+                sections.add(t);
+                inside := new list<mustache_token>();
+                t.children = inside;
+                collector = inside;
+            } else if(t.kind == mustache_token.kind_close) {
+                section := sections.pop_last();
+                section.close_at = t.start;
+                if(sections.is_empty()) {
+                    collector = nested;
+                } else {
+                    collector = sections.last().children!!;
+                }
+            } else {
+                collector.add(t);
+            }
+        }
+        return nested;
+    }
+}

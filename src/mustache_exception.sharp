@@ -1,0 +1,28 @@
+mod mustache;
+
+import ( std.data )
+
+/**
+ * Thrown for a template that is not valid Mustache: a tag that is never closed, a section closed under another
+ * name or never closed, a closing tag without its section, a set-delimiter tag without two delimiters. It is a
+ * parse_exception, so `catch(e: parse_exception)` catches it with the other formats.
+ *
+ * The message names the place as a byte position in the template, counted from 0:
+ *
+ *     mustache: unclosed section "items" at 42
+ *
+ * `position` holds the same number, or -1 when the error is not about a place.
+ */
+class mustache_exception base parse_exception {
+    /** index in the template of the byte the error is about (from 0), or -1 */
+    position : _int64 = 0 - 1;
+
+    /** an error that is not about a place in a template */
+    public mustache_exception(message: string) -> base(message) {
+    }
+
+    /** an error at a known place; `message` should already mention it */
+    public mustache_exception(message: string, position: _int64) -> base(message) {
+        self->position = position;
+    }
+}

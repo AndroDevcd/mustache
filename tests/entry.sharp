@@ -1,0 +1,4 @@
+mod mustache_tests;
+
+/** the tests of the package: mustache.spec (the Mustache specification), mustache.api */
+tests "mustache" { }

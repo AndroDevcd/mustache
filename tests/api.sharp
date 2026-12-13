@@ -1,0 +1,179 @@
+mod mustache_tests_api;
+
+import ( std.testing, std.io, std.data, std.json, mustache )
+
+/**
+ * The package's own API: the kinds of data a template renders (json_value, dictionaries, lists, classes with and
+ * without @json, lambdas), the compiled template with partials and escapers, the setup block, other delimiters,
+ * and the errors a bad template gives.
+ */
+
+@json
+class person {
+    name : string = "";
+    age : _int64 = 0;
+    tags : list<string> = new list<string>();
+}
+
+class plain_car {
+    plate : string = "";
+    wheels : _int64 = 4;
+}
+
+/** the message of the mustache_exception `template` throws when compiled, or "" when it compiles */
+def error_of(template: string) : string {
+    try {
+        mustache.compile(template);
+    } catch(e: mustache_exception) {
+        return e.get_message();
+    }
+    return "";
+}
+
+tests "mustache.api" {
+    tests "data" {
+        test "a json_value, a dictionary and a list render the same" {
+            template := "{{#people}}{{name}} is {{age}}; {{/people}}";
+            doc := json.parse(`{"people": [{"name": "Ada", "age": 36}, {"name": "Alan", "age": 41}]}`);
+            expect(mustache.render(template, doc)).should_be("Ada is 36; Alan is 41; ");
+
+            ada := new dictionary<string, object>();
+            ada["name"] = "Ada";
+            ada["age"] = new int(36);
+            alan := new dictionary<string, object>();
+            alan["name"] = "Alan";
+            alan["age"] = new int(41);
+            people := new list<dictionary<string, object> >();
+            people.add(ada);
+            people.add(alan);
+            view := new dictionary<string, object>();
+            view["people"] = people;
+            expect(mustache.render(template, view)).should_be("Ada is 36; Alan is 41; ");
+
+            expect(mustache.render("{{#.}}{{.}} {{/.}}", people.size() == 2 ? json.parse("[1, 2]") : null)).should_be("1 2 ");
+        }
+        test "a dictionary literal of texts" {
+            expect(mustache.render("Hello {{name}}, {{missing}}!", { "name": "world" })).should_be("Hello world, !");
+        }
+        test "numbers and booleans in a dictionary" {
+            view := new dictionary<string, object>();
+            view["n"] = new int(3);
+            view["x"] = new double(1.5);
+            view["yes"] = new boolean(true);
+            view["no"] = new boolean(false);
+            view["zero"] = new int(0);
+            expect(mustache.render("{{n}} {{x}} {{#yes}}y{{/yes}}{{#no}}n{{/no}}{{^no}}!{{/no}}{{#zero}}0{{/zero}}{{^zero}}z{{/zero}}", view)).should_be("3 1.5 y!z");
+        }
+        test "a @json class renders through its json value" {
+            ada := new person();
+            ada.name = "Ada";
+            ada.age = 36;
+            ada.tags.add("math");
+            ada.tags.add("engines");
+            expect(mustache.render("{{name}} ({{age}}): {{#tags}}[{{.}}]{{/tags}} {{tags}}", ada)).should_be("Ada (36): [math][engines] math,engines");
+        }
+        test "a class without @json gives its fields by name" {
+            car := new plain_car();
+            car.plate = "VAN 1";
+            expect(mustache.render("{{plate}} on {{wheels}} wheels", car)).should_be("VAN 1 on 4 wheels");
+        }
+        test "null data renders the text alone" {
+            expect(mustache.render("a {{b}} c", null)).should_be("a  c");
+        }
+        test "an object interpolated is its JSON, a list its items with commas" {
+            doc := json.parse(`{"o": {"a": 1}, "l": [1, "x", true]}`);
+            expect(mustache.render("{{{o}}} {{l}}", doc)).should_be(`{"a":1} 1,x,true`);
+        }
+        test "a list is indexed by number" {
+            doc := json.parse(`{"l": ["a", "b"]}`);
+            expect(mustache.render("{{l.1}}{{l.0}}{{l.2}}", doc)).should_be("ba");
+        }
+    }
+
+    tests "lambdas" {
+        test "a lambda in a dictionary is called for a tag and for a section" {
+            view := new dictionary<string, object>();
+            view["name"] = "Ada";
+            view["shout"] = mustache.lambda { -> return "{{name}}!"; };
+            view["wrap"] = mustache.lambda { text -> return "<b>" + text + "</b>"; };
+            expect(mustache.render("{{shout}} {{#wrap}}{{name}}{{/wrap}} {{^wrap}}never{{/wrap}}", view)).should_be("Ada! <b>Ada</b> ");
+        }
+        test "what a lambda gives is escaped like any value" {
+            view := new dictionary<string, object>();
+            view["tag"] = mustache.lambda { -> return "<i>"; };
+            expect(mustache.render("{{tag}}{{{tag}}}", view)).should_be("&lt;i&gt;<i>");
+        }
+    }
+
+    tests "templates" {
+        test "a compiled template renders many times with partials" {
+            t := mustache.compile("<ul>\n{{#items}}\n  {{> item}}\n{{/items}}\n</ul>\n");
+            t.partial("item", "<li>{{.}}</li>\n");
+            expect(t.render(json.parse(`{"items": ["a", "b"]}`))).should_be("<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>\n");
+            expect(t.render(json.parse(`{"items": []}`))).should_be("<ul>\n</ul>\n");
+            expect(t.partial_names().size()).should_be(1);
+            expect(t.text()).should_start_with("<ul>");
+        }
+        test "the escaper can be replaced" {
+            t := mustache.compile("{{v}} {{{v}}}");
+            doc := json.parse(`{"v": "<a&b>"}`);
+            expect(t.render(doc)).should_be("&lt;a&amp;b&gt; <a&b>");
+            t.escape { text -> return io_strings.to_upper(text); };
+            expect(t.render(doc)).should_be("<A&B> <a&b>");
+        }
+        test "the default escaper: the eight characters of mustache.js" {
+            expect(mustache.escape_html("& < > \" ' / ` = a")).should_be("&amp; &lt; &gt; &quot; &#39; &#x2F; &#x60; &#x3D; a");
+            expect(mustache.escape_html("plain")).should_be("plain");
+        }
+        test "the setup block names partials and the escaper" {
+            doc := json.parse(`{"rows": [{"n": "<x>"}, {"n": "y"}]}`);
+            page := mustache.render("{{#rows}}{{> row}}{{/rows}}{{> foot}}", doc) {
+                partial("row", "[{{n}}]");
+                partial("foot", ".");
+                escape { text -> return text; };
+            };
+            expect(page).should_be("[<x>][y].");
+        }
+        test "partial() and escape() outside a block are refused" {
+            expect_throws<illegal_state_exception>() { partial("row", "x"); };
+            expect_throws<illegal_state_exception>() { escape { text -> return text; }; };
+        }
+        test "other delimiters from the start" {
+            t := mustache.compile("Hello <% name %> {{name}}", "<%", "%>");
+            expect(t.render(json.parse(`{"name": "Ada"}`))).should_be("Hello Ada {{name}}");
+        }
+        test "a partial is parsed with the compiled delimiters" {
+            t := mustache.compile("{{=<% %>=}}<% >p %>", "{{", "}}");
+            t.partial("p", "{{name}}");
+            expect(t.render(json.parse(`{"name": "Ada"}`))).should_be("Ada");
+        }
+    }
+
+    tests "errors" {
+        test "a tag that is never closed" {
+            expect(error_of("Hello {{name")).should_be("mustache: unclosed tag at 12");
+        }
+        test "a section closed under another name" {
+            expect(error_of("{{#a}}x{{/b}}")).should_be("mustache: unclosed section \"a\" at 7");
+        }
+        test "a section that is never closed" {
+            expect(error_of("{{#a}}x")).should_be("mustache: unclosed section \"a\" at 7");
+        }
+        test "a closing tag without a section" {
+            expect(error_of("x{{/a}}")).should_be("mustache: unopened section \"a\" at 1");
+        }
+        test "set delimiters without two words" {
+            expect(error_of("{{=| =}}")).should_be("mustache: invalid tags: |");
+        }
+        test "the exception is a parse_exception with the position" {
+            try {
+                mustache.compile("{{#a}}x");
+            } catch(e: parse_exception) {
+                expect((e as mustache_exception).position).should_be(7);
+                return;
+            }
+            fail_test("nothing was thrown");
+        }
+    }
+}
+

@@ -1,0 +1,31 @@
+mod mustache;
+
+/**
+ * A lambda in the data: a value that is a piece of code. Mustache's optional `~lambdas` module says what happens
+ * to it: for `{{name}}` it is called with no text and what it returns is rendered as a template (with the
+ * default delimiters) in place of the tag; for `{{#name}}...{{/name}}` it is called with the unrendered text of
+ * the section and what it returns is rendered as a template (with the delimiters in use at the section) in place
+ * of the section. An inverted section `{{^name}}` over a lambda renders nothing: a lambda is truthy.
+ *
+ * Make one with `mustache.lambda`, and put it in a map (a json_value cannot hold code):
+ *
+ *     data := new dictionary<string, object>();
+ *     data["now"] = mustache.lambda { -> return "2026-12-13"; };                      // {{now}}
+ *     data["bold"] = mustache.lambda { text -> return "<b>" + text + "</b>"; };       // {{#bold}}...{{/bold}}
+ *
+ * A Sharp closure cannot be recognised again once it is stored as an `object`, which is why lambdas travel in
+ * this class and not as bare closures.
+ */
+class mustache_lambda {
+    private fn : (string)(string);
+
+    /** a lambda over `fn`, which gets the section's text ("" for an interpolation) */
+    mustache_lambda(fn: (string)(string)) {
+        self->fn = fn;
+    }
+
+    /** the result for `text` */
+    def call(text: string) : string {
+        return fn(text);
+    }
+}
