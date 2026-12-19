@@ -104,9 +104,9 @@ class mustache_template {
 
     /** the tokens rendered in `context` onto `out`; `template` is the text they were parsed from (sections hand its raw text to lambdas) */
     private def render_tokens(tokens: list<mustache_token>, context: mustache_context, template: string, out: char_buffer) {
-        for(i : _int64 = 0; i < tokens.size(); i++) {
+        for(i : long = 0; i < tokens.size(); i++) {
             t := tokens.at(i);
-            kind : _int64 = t.kind;
+            kind : long = t.kind;
             if(kind == mustache_token.kind_text) {
                 out.append(t.value);
             } else if(kind == mustache_token.kind_name) {
@@ -149,7 +149,7 @@ class mustache_template {
         body : list<mustache_token> = t.children!!;
         if(mustache_values.is_list(value)) {
             l : mustache_list = mustache_values.items(value);
-            for(i : _int64 = 0; i < l.count; i++) {
+            for(i : long = 0; i < l.count; i++) {
                 render_tokens(body, context.push(l.items[i]), template, out);
             }
         } else if(mustache_values.is_true(value)) {
@@ -189,18 +189,18 @@ class mustache_template {
     /** every line of `partial` that is not empty gets the spaces and tabs of `indentation` in front (not the first when the tag's line had other text) */
     static def indent_partial(partial: string, indentation: string, line_has_non_space: bool) : string {
         filtered := new char_buffer();
-        ind : _int8[] = indentation.data!!;
-        for(i : _int64 = 0; i < sizeof(ind); i++) {
+        ind : char[] = indentation.data!!;
+        for(i : long = 0; i < sizeof(ind); i++) {
             if(ind[i] == ' ' || ind[i] == '\t') { filtered.append_char(ind[i]); }
         }
         prefix : string = filtered.build();
         if(partial.size() == 0) { return partial; }
-        d : _int8[] = partial.data!!;
-        n : _int64 = sizeof(d);
+        d : char[] = partial.data!!;
+        n : long = sizeof(d);
         out := new char_buffer(n + 32);
-        line : _int64 = 0;
+        line : long = 0;
         at_line_start : bool = true;
-        for(i : _int64 = 0; i < n; i++) {
+        for(i : long = 0; i < n; i++) {
             if(at_line_start) {
                 if(d[i] != '\n' && (line > 0 || !line_has_non_space)) { out.append(prefix); }
                 at_line_start = false;

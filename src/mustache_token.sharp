@@ -11,42 +11,42 @@ mod mustache;
  */
 class mustache_token {
     /** kind: text outside tags */
-    static const kind_text : _int64 = 0;
+    static const kind_text : long = 0;
     /** kind: `{{name}}`, escaped */
-    static const kind_name : _int64 = 1;
+    static const kind_name : long = 1;
     /** kind: `{{{name}}}` or `{{& name}}`, not escaped */
-    static const kind_unescaped : _int64 = 2;
+    static const kind_unescaped : long = 2;
     /** kind: `{{#name}}` */
-    static const kind_section : _int64 = 3;
+    static const kind_section : long = 3;
     /** kind: `{{^name}}` */
-    static const kind_inverted : _int64 = 4;
+    static const kind_inverted : long = 4;
     /** kind: `{{> name}}` */
-    static const kind_partial : _int64 = 5;
+    static const kind_partial : long = 5;
     /** kind: `{{! words }}` */
-    static const kind_comment : _int64 = 6;
+    static const kind_comment : long = 6;
     /** kind: `{{=<% %>=}}` */
-    static const kind_delimiters : _int64 = 7;
+    static const kind_delimiters : long = 7;
     /** kind: `{{/name}}`; only seen while parsing, the tree has none */
-    static const kind_close : _int64 = 8;
+    static const kind_close : long = 8;
 
     /** one of the kind_... constants */
-    kind : _int64 = 0;
+    kind : long = 0;
     /** the text of a text token; the name inside a tag otherwise */
     value : string = "";
     /** index of the first byte of the token in the template */
-    start : _int64 = 0;
+    start : long = 0;
     /** index after the last byte of the token (after the closing delimiter of a tag) */
-    end : _int64 = 0;
+    end : long = 0;
     /** set while parsing: the whitespace of a standalone line, which is removed */
     deleted : bool = false;
     /** a section's tokens */
     children : list<mustache_token>? = null;
     /** a section: where its closing tag starts, so template[end .. close_at) is the raw text of the section */
-    close_at : _int64 = 0;
+    close_at : long = 0;
     /** a partial: the whitespace in front of it on its line (other text counts as one space each) */
     indentation : string = "";
     /** a partial: how many tags came before it on its line */
-    tag_index : _int64 = 0;
+    tag_index : long = 0;
     /** a partial: whether its line has text other than whitespace */
     line_has_non_space : bool = false;
     /** a section: the opening delimiter in use where it was written */
@@ -55,7 +55,7 @@ class mustache_token {
     close_tag : string = "}}";
 
     /** a token of `kind` with `value`, from `start` to `end` in the template */
-    mustache_token(kind: _int64, value: string, start: _int64, end: _int64) {
+    mustache_token(kind: long, value: string, start: long, end: long) {
         self->kind = kind;
         self->value = value;
         self->start = start;

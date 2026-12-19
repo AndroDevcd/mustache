@@ -22,20 +22,20 @@ import ( std.io )
  * Everything is static; a parser object lives for one parse.
  */
 class mustache_parser {
-    private d : _int8[] = new _int8[0];
-    private n : _int64 = 0;
-    private pos : _int64 = 0;
-    private open : _int8[] = new _int8[0];
-    private close : _int8[] = new _int8[0];
+    private d : char[] = new char[0];
+    private n : long = 0;
+    private pos : long = 0;
+    private open : char[] = new char[0];
+    private close : char[] = new char[0];
     private open_text : string = "{{";
     private close_text : string = "}}";
     private tokens : list<mustache_token> = new list<mustache_token>();
     /** indices in `tokens` of the whitespace tokens of the current line */
-    private spaces : list<_int64> = new list<_int64>();
+    private spaces : list<long> = new list<long>();
     private has_tag : bool = false;
     private non_space : bool = false;
 
-    private static const type_name : _int64 = 'n';
+    private static const type_name : long = 'n';
 
     private mustache_parser(template: string, open: string, close: string) {
         d = template.data!!;
@@ -52,7 +52,7 @@ class mustache_parser {
     }
 
     /** JavaScript's \s, for the ASCII range: space, tab, line feed, vertical tab, form feed, carriage return */
-    static def white(c: _int64) : bool {
+    static def white(c: long) : bool {
         return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == 11 || c == 12;
     }
 
@@ -69,12 +69,12 @@ class mustache_parser {
     /** `{{=<% %>=}}`: the two words of `value` become the delimiters */
     private def set_tags_from(value: string) {
         parts := new list<string>();
-        v : _int8[] = value.data!!;
-        m : _int64 = sizeof(v);
-        i : _int64 = 0;
+        v : char[] = value.data!!;
+        m : long = sizeof(v);
+        i : long = 0;
         while(i < m) {
             while(i < m && white(v[i])) { i++; }
-            start : _int64 = i;
+            start : long = i;
             while(i < m && !white(v[i])) { i++; }
             if(i > start) { parts.add(new string(v, start, i)); }
         }
@@ -87,27 +87,27 @@ class mustache_parser {
     // ------------------------------------------------------------------ the scanner
 
     /** whether `needle` stands at `at` */
-    private def matches(needle: _int8[], at: _int64) : bool {
-        m : _int64 = sizeof(needle);
+    private def matches(needle: char[], at: long) : bool {
+        m : long = sizeof(needle);
         if(at + m > n) { return false; }
-        for(i : _int64 = 0; i < m; i++) {
+        for(i : long = 0; i < m; i++) {
             if(d[at + i] != needle[i]) { return false; }
         }
         return true;
     }
 
     /** index of the first `needle` at or after `from`, or -1 */
-    private def find(needle: _int8[], from: _int64) : _int64 {
-        last : _int64 = n - sizeof(needle);
-        first : _int64 = needle[0];
-        for(i : _int64 = from; i <= last; i++) {
+    private def find(needle: char[], from: long) : long {
+        last : long = n - sizeof(needle);
+        first : long = needle[0];
+        for(i : long = from; i <= last; i++) {
             if(d[i] == first && matches(needle, i)) { return i; }
         }
         return 0 - 1;
     }
 
     /** `needle` followed by any whitespace, at the position; false (and nothing moves) when it is not there */
-    private def scan_tag(needle: _int8[]) : bool {
+    private def scan_tag(needle: char[]) : bool {
         if(!matches(needle, pos)) { return false; }
         pos += sizeof(needle);
         scan_white();
@@ -120,8 +120,8 @@ class mustache_parser {
     }
 
     /** any whitespace followed by `needle`, at the position; false (and nothing moves) when it is not there */
-    private def scan_white_then(needle: _int8[]) : bool {
-        p : _int64 = pos;
+    private def scan_white_then(needle: char[]) : bool {
+        p : long = pos;
         while(p < n && white(d[p])) { p++; }
         if(!matches(needle, p)) { return false; }
         pos = p + sizeof(needle);
@@ -132,14 +132,14 @@ class mustache_parser {
      * The text up to the first place where whitespace followed by `needle` begins (the whole rest when
      * there is none); the position moves to that place.
      */
-    private def scan_until_white_then(needle: _int8[]) : string {
-        q : _int64 = find(needle, pos);
+    private def scan_until_white_then(needle: char[]) : string {
+        q : long = find(needle, pos);
         if(q < 0) {
             value := new string(d, pos, n);
             pos = n;
             return value;
         }
-        p : _int64 = q;
+        p : long = q;
         while(p > pos && white(d[p - 1])) { p--; }
         value := new string(d, pos, p);
         pos = p;
@@ -147,7 +147,7 @@ class mustache_parser {
     }
 
     /** the bytes of a text */
-    private static def bytes(text: string) : _int8[] {
+    private static def bytes(text: string) : char[] {
         return text.data!!;
     }
 
@@ -156,7 +156,7 @@ class mustache_parser {
     /** standalone lines lose their whitespace: a line with a tag and no other text */
     private def strip_space() {
         if(has_tag && !non_space) {
-            for(i : _int64 = 0; i < spaces.size(); i++) {
+            for(i : long = 0; i < spaces.size(); i++) {
                 tokens.at(spaces.at(i)).deleted = true;
             }
         }
@@ -166,7 +166,7 @@ class mustache_parser {
     }
 
     /** the token kind of a tag's type character (`#`, `^`, `/`, `>`, `&`, `!`, `=`, or `n` for a plain name) */
-    private static def kind_of(type: _int64) : _int64 {
+    private static def kind_of(type: long) : long {
         if(type == type_name) { return mustache_token.kind_name; }
         if(type == '&') { return mustache_token.kind_unescaped; }
         if(type == '#') { return mustache_token.kind_section; }
@@ -181,19 +181,19 @@ class mustache_parser {
     private def run() : list<mustache_token> {
         sections := new list<mustache_token>();
         indentation := new char_buffer();
-        tag_index : _int64 = 0;
+        tag_index : long = 0;
         line_has_non_space : bool = false;
         equals := bytes("=");
         curly := bytes("}");
 
         while(pos < n) {
-            start : _int64 = pos;
+            start : long = pos;
 
             // the text before the next tag, one token per byte
-            text_end : _int64 = find(open, pos);
+            text_end : long = find(open, pos);
             if(text_end < 0) { text_end = n; }
-            for(i : _int64 = pos; i < text_end; i++) {
-                c : _int64 = d[i];
+            for(i : long = pos; i < text_end; i++) {
+                c : long = d[i];
                 if(white(c)) {
                     spaces.add(tokens.size());
                     indentation.append_char(c);
@@ -217,9 +217,9 @@ class mustache_parser {
             has_tag = true;
 
             // the tag's type
-            type : _int64 = type_name;
+            type : long = type_name;
             if(pos < n) {
-                c : _int64 = d[pos];
+                c : long = d[pos];
                 if(c == '#' || c == '^' || c == '/' || c == '>' || c == '{' || c == '&' || c == '=' || c == '!') {
                     type = c;
                     pos++;
@@ -287,9 +287,9 @@ class mustache_parser {
     private def squash() : list<mustache_token> {
         result := new list<mustache_token>();
         buf := new char_buffer();
-        text_start : _int64 = 0;
-        text_end : _int64 = 0;
-        for(i : _int64 = 0; i < tokens.size(); i++) {
+        text_start : long = 0;
+        text_end : long = 0;
+        for(i : long = 0; i < tokens.size(); i++) {
             t := tokens.at(i);
             if(t.deleted) { continue; }
             if(t.kind == mustache_token.kind_text) {
@@ -315,7 +315,7 @@ class mustache_parser {
         nested := new list<mustache_token>();
         collector := nested;
         sections := new list<mustache_token>();
-        for(i : _int64 = 0; i < flat.size(); i++) {
+        for(i : long = 0; i < flat.size(); i++) {
             t := flat.at(i);
             if(t.kind == mustache_token.kind_section || t.kind == mustache_token.kind_inverted) {
                 collector.add(t);

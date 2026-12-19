@@ -23,8 +23,8 @@ import ( std.io, std.data )
  * A line with only a section, comment, partial or set-delimiter tag on it leaves no blank line behind.
  *
  * The data: a json_value (std.data), a `dictionary<string, object>` (or any dictionary; numbers in it are `new
- * int(3)`, `new double(1.5)`, `new boolean(true)`), a list, or an object of a class (an `@json` class is asked
- * for its `to_json_value()`; any other class gives its fields by name). A lambda is `mustache.lambda { ... }` in a
+ * int_ref(3)`, `new double_ref(1.5)`, `new bool_ref(true)`), a list, or an object of a class (an `@json` class is
+ * asked for its `to_json_value()`; any other class gives its fields by name). A lambda is `mustache.lambda { ... }` in a
  * dictionary, see mustache_lambda. A name that is not in the data renders nothing; nothing is ever an error at
  * render time. A template that is not valid Mustache throws mustache_exception when it is compiled.
  *
@@ -70,17 +70,17 @@ class mustache {
      */
     static def escape_html(text: string) : string {
         if(text.size() == 0) { return text; }
-        d : _int8[] = text.data!!;
-        n : _int64 = sizeof(d);
+        d : char[] = text.data!!;
+        n : long = sizeof(d);
         needs : bool = false;
-        for(i : _int64 = 0; i < n && !needs; i++) {
-            c : _int64 = d[i];
+        for(i : long = 0; i < n && !needs; i++) {
+            c : long = d[i];
             needs = c == '&' || c == '<' || c == '>' || c == '"' || c == 39 || c == '/' || c == 96 || c == '=';
         }
         if(!needs) { return text; }
         out := new char_buffer(n + 16);
-        for(i : _int64 = 0; i < n; i++) {
-            c : _int64 = d[i];
+        for(i : long = 0; i < n; i++) {
+            c : long = d[i];
             if(c == '&') { out.append("&amp;"); }
             else if(c == '<') { out.append("&lt;"); }
             else if(c == '>') { out.append("&gt;"); }

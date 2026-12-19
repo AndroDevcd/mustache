@@ -32,7 +32,7 @@ class spec_lambdas { }
 
 /** counts the calls of a lambda, for "Interpolation - Multiple Calls" */
 class call_counter {
-    calls : _int64 = 0;
+    calls : long = 0;
 }
 
 /** a text as a JSON literal, so that whitespace and line ends can be seen in a failure */
@@ -46,7 +46,7 @@ def rendered(template: string, data: object?, partials: json_value?) : string {
         t := mustache.compile(template);
         if(partials != null) {
             names := partials!!.keys();
-            for(i : _int64 = 0; i < names.size(); i++) {
+            for(i : long = 0; i < names.size(); i++) {
                 t.partial(names.at(i), partials!!.member(names.at(i)).as_string());
             }
         }
@@ -64,7 +64,7 @@ def run_spec(file: string, lambdas: dictionary<string, mustache_lambda>?) : stri
     doc := json.parse(file);
     cases := doc.member("tests");
     failures := new char_buffer();
-    for(i : _int64 = 0; i < cases.size(); i++) {
+    for(i : long = 0; i < cases.size(); i++) {
         c := cases.at(i);
         name := c.member("name").as_string();
         template := c.member("template").as_string();
@@ -73,7 +73,7 @@ def run_spec(file: string, lambdas: dictionary<string, mustache_lambda>?) : stri
         if(lambdas != null && c.member("data").is_object() && c.member("data").has("lambda")) {
             view := new dictionary<string, object>();
             keys := c.member("data").keys();
-            for(k : _int64 = 0; k < keys.size(); k++) {
+            for(k : long = 0; k < keys.size(); k++) {
                 key := keys.at(k);
                 if(key == "lambda") {
                     view[key] = lambdas!![name];

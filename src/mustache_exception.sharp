@@ -15,14 +15,14 @@ import ( std.data )
  */
 class mustache_exception base parse_exception {
     /** index in the template of the byte the error is about (from 0), or -1 */
-    position : _int64 = 0 - 1;
+    position : long = 0 - 1;
 
     /** an error that is not about a place in a template */
     public mustache_exception(message: string) -> base(message) {
     }
 
     /** an error at a known place; `message` should already mention it */
-    public mustache_exception(message: string, position: _int64) -> base(message) {
+    public mustache_exception(message: string, position: long) -> base(message) {
         self->position = position;
     }
 }

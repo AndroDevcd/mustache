@@ -11,13 +11,13 @@ import ( std.testing, std.io, std.data, std.json, mustache )
 @json
 class person {
     name : string = "";
-    age : _int64 = 0;
+    age : long = 0;
     tags : list<string> = new list<string>();
 }
 
 class plain_car {
     plate : string = "";
-    wheels : _int64 = 4;
+    wheels : long = 4;
 }
 
 /** the message of the mustache_exception `template` throws when compiled, or "" when it compiles */
@@ -39,10 +39,10 @@ tests "mustache.api" {
 
             ada := new dictionary<string, object>();
             ada["name"] = "Ada";
-            ada["age"] = new int(36);
+            ada["age"] = new int_ref(36);
             alan := new dictionary<string, object>();
             alan["name"] = "Alan";
-            alan["age"] = new int(41);
+            alan["age"] = new int_ref(41);
             people := new list<dictionary<string, object> >();
             people.add(ada);
             people.add(alan);
@@ -57,11 +57,11 @@ tests "mustache.api" {
         }
         test "numbers and booleans in a dictionary" {
             view := new dictionary<string, object>();
-            view["n"] = new int(3);
-            view["x"] = new double(1.5);
-            view["yes"] = new boolean(true);
-            view["no"] = new boolean(false);
-            view["zero"] = new int(0);
+            view["n"] = new int_ref(3);
+            view["x"] = new double_ref(1.5);
+            view["yes"] = new bool_ref(true);
+            view["no"] = new bool_ref(false);
+            view["zero"] = new int_ref(0);
             expect(mustache.render("{{n}} {{x}} {{#yes}}y{{/yes}}{{#no}}n{{/no}}{{^no}}!{{/no}}{{#zero}}0{{/zero}}{{^zero}}z{{/zero}}", view)).should_be("3 1.5 y!z");
         }
         test "a @json class renders through its json value" {

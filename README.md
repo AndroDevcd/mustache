@@ -15,7 +15,7 @@ hone install github.com/androdevcd/mustache
 import ( mustache )
 ```
 
-(`std.data` is imported as usual for `json_value`.) Needs Sharp 0.7.6 or newer.
+(`std.data` is imported as usual for `json_value`.) Needs Sharp 0.8.0 or newer.
 
 ## Use
 
@@ -25,7 +25,7 @@ import ( std.io, std.data, std.json, mustache )
 @json
 class invoice {
     customer : string = "";
-    total : decimal = 0;
+    total : double = 0;
     lines : list<string> = new list<string>();
 }
 
@@ -106,7 +106,7 @@ The whole API:
 | `mustache.escape_html(text)` | the default escaping: `& < > " ' / ` =` become entities |
 
 **The data.** A `json_value` is used as it is. A dictionary gives its entries by name (any key and value types;
-numbers in a `dictionary<string, object>` are `new int(3)`, `new double(1.5)`, `new boolean(true)`). A list or an
+numbers in a `dictionary<string, object>` are `new int_ref(3)`, `new double_ref(1.5)`, `new bool_ref(true)`). A list or an
 array is a list. A class with `@json` is asked for its `to_json_value()` (so `@key` names apply); any other class
 gives its fields by name. A name that is not in the data renders nothing, and nothing is an error at render time:
 a template that is not valid Mustache throws `mustache_exception` (a `parse_exception`, with the byte position)

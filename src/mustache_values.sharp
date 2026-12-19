@@ -18,10 +18,10 @@ import ( std.io, std.data, std.reflect )
  * Everything is static.
  */
 class mustache_values {
-    /** std.reflect's kind of a `_int8` (bytes: text that is handed over as an object) */
-    private static const kind_int8 : _int64 = 0;
+    /** std.reflect's kind of a `char` (bytes: text that is handed over as an object) */
+    private static const kind_char : long = 0;
     /** std.reflect's last number kind: above it a value is an object or a class */
-    private static const kind_number_last : _int64 = 9;
+    private static const kind_number_last : long = 9;
 
     /** `value` in one of the six shapes a template works with (see the class) */
     static def normalise(value: object?) : object? {
@@ -31,8 +31,8 @@ class mustache_values {
         }
         said : type_info = reflect.type_of(value);
         if(said.is_array) {
-            if(said.kind == kind_int8) {
-                characters : _int8[] = value as _int8[];
+            if(said.kind == kind_char) {
+                characters : char[] = value as char[];
                 return new string(characters, 0, sizeof(characters));
             }
             if(said.kind > kind_number_last) {
@@ -116,7 +116,7 @@ class mustache_values {
             if(j.is_null()) { return true; }
             if(j.is_bool()) { return !j.as_bool(); }
             if(j.is_number()) {
-                x : decimal = j.as_number();
+                x : double = j.as_number();
                 return x == 0 || x != x;
             }
             if(j.is_string()) { return j.as_string().size() == 0; }
@@ -136,7 +136,7 @@ class mustache_values {
         if(value is mustache_list) { return value as mustache_list; }
         j : json_value = value as json_value;
         made := new object[j.size()];
-        for(i : _int64 = 0; i < j.size(); i++) {
+        for(i : long = 0; i < j.size(); i++) {
             made[i] = j.at(i);
         }
         return new mustache_list(made, j.size());
@@ -158,13 +158,13 @@ class mustache_values {
     }
 
     /** the index a name like "12" stands for, or -1 */
-    private static def index_of_name(name: string) : _int64 {
-        d : _int8[]? = name.data;
-        n : _int64 = sizeof(d);
+    private static def index_of_name(name: string) : long {
+        d : char[]? = name.data;
+        n : long = sizeof(d);
         if(n == 0) { return 0 - 1; }
-        index : _int64 = 0;
-        for(i : _int64 = 0; i < n; i++) {
-            c : _int64 = d!![i];
+        index : long = 0;
+        for(i : long = 0; i < n; i++) {
+            c : long = d!![i];
             if(c < '0' || c > '9') { return 0 - 1; }
             index = index * 10 + (c - '0');
         }
@@ -178,14 +178,14 @@ class mustache_values {
             j : json_value = value as json_value;
             if(j.is_object()) { return j.has(name); }
             if(j.is_array()) {
-                index : _int64 = index_of_name(name);
+                index : long = index_of_name(name);
                 return index >= 0 && index < j.size();
             }
             return false;
         }
         if(value is mustache_object) { return (value as mustache_object).has(name); }
         if(value is mustache_list) {
-            index : _int64 = index_of_name(name);
+            index : long = index_of_name(name);
             return index >= 0 && index < (value as mustache_list).count;
         }
         return false;
@@ -198,14 +198,14 @@ class mustache_values {
             j : json_value = value as json_value;
             if(j.is_object()) { return j.find(name); }
             if(j.is_array()) {
-                index : _int64 = index_of_name(name);
+                index : long = index_of_name(name);
                 if(index >= 0 && index < j.size()) { return j.at(index); }
             }
             return null;
         }
         if(value is mustache_object) { return normalise((value as mustache_object).member(name)); }
         if(value is mustache_list) {
-            index : _int64 = index_of_name(name);
+            index : long = index_of_name(name);
             l : mustache_list = value as mustache_list;
             if(index >= 0 && index < l.count) { return normalise(l.items[index]); }
         }
@@ -233,7 +233,7 @@ class mustache_values {
     /** the items' texts with commas between (JavaScript's Array.toString) */
     private static def joined(l: mustache_list) : string {
         out := new char_buffer();
-        for(i : _int64 = 0; i < l.count; i++) {
+        for(i : long = 0; i < l.count; i++) {
             if(i > 0) { out.append_char(','); }
             out.append(text_of(normalise(l.items[i])));
         }
@@ -249,12 +249,12 @@ class mustache_values {
         if(v is mustache_list) {
             l : mustache_list = v as mustache_list;
             made := json_value.new_array();
-            for(i : _int64 = 0; i < l.count; i++) { made.add(to_json(l.items[i])); }
+            for(i : long = 0; i < l.count; i++) { made.add(to_json(l.items[i])); }
             return made;
         }
         o : mustache_object = v as mustache_object;
         made := json_value.new_object();
-        for(i : _int64 = 0; i < o.names.size(); i++) { made.put(o.names.at(i), to_json(o.values[i])); }
+        for(i : long = 0; i < o.names.size(); i++) { made.put(o.names.at(i), to_json(o.values[i])); }
         return made;
     }
 }
@@ -272,7 +272,7 @@ class mustache_object {
 
     /** add a member (a second one of the same name replaces the first) */
     def add(name: string, value: object?) {
-        for(i : _int64 = 0; i < names.size(); i++) {
+        for(i : long = 0; i < names.size(); i++) {
             if(names.at(i) == name) {
                 values[i] = value;
                 return;
@@ -280,7 +280,7 @@ class mustache_object {
         }
         if(names.size() >= sizeof(values)) {
             grown := new object[sizeof(values) * 2];
-            for(i : _int64 = 0; i < names.size(); i++) { grown[i] = values[i]; }
+            for(i : long = 0; i < names.size(); i++) { grown[i] = values[i]; }
             values = grown;
         }
         values[names.size()] = value;
@@ -289,7 +289,7 @@ class mustache_object {
 
     /** whether the object has the member */
     def has(name: string) : bool {
-        for(i : _int64 = 0; i < names.size(); i++) {
+        for(i : long = 0; i < names.size(); i++) {
             if(names.at(i) == name) { return true; }
         }
         return false;
@@ -297,7 +297,7 @@ class mustache_object {
 
     /** the raw value of the member, or null */
     def member(name: string) : object? {
-        for(i : _int64 = 0; i < names.size(); i++) {
+        for(i : long = 0; i < names.size(); i++) {
             if(names.at(i) == name) { return values[i]; }
         }
         return null;
@@ -309,10 +309,10 @@ class mustache_list {
     /** the items (not yet normalised); only the first `count` are in use */
     items : object[];
     /** how many items */
-    count : _int64 = 0;
+    count : long = 0;
 
     /** the first `count` of `items` */
-    mustache_list(items: object[], count: _int64) {
+    mustache_list(items: object[], count: long) {
         self->items = items;
         self->count = count;
     }
@@ -360,7 +360,7 @@ class mustache_context {
                 hit = mustache_values.has_member(here, parts!!.at(0));
                 if(hit) {
                     inter : object? = mustache_values.member(here, parts!!.at(0));
-                    for(i : _int64 = 1; i < parts!!.size() && !mustache_values.is_nothing(inter); i++) {
+                    for(i : long = 1; i < parts!!.size() && !mustache_values.is_nothing(inter); i++) {
                         inter = mustache_values.member(inter, parts!!.at(i));
                     }
                     value = inter;
